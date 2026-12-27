@@ -42,11 +42,11 @@ The schematics and PCB are a prototype!!!  Please do not try to use as-is.  Late
     - `maxxfan.yaml` - Full configuration with MaxxFan and AC control
     - `maxxfan-lite.yaml` - Simplified configuration for MaxxFan only
     - `custom_outputs.h` - Historical C++ code for MaxxFan control (using deprecated custom components)
-    - `/components/maxxfan/` - External component implementation for ESPHome 2025.3.3+ compatibility
-      - `__init__.py` - Python module for component registration
-      - `output.py` - Output component registration
-      - `maxxfan_output.h` - C++ header with output implementations
-      - `maxxfan_output.cpp` - C++ implementation file
+    - `/components/maxxfan/` - External component used by `maxxfan-lite.yaml`
+      - `__init__.py` - Configuration: relay pins and how the fan is powered
+      - `fan.py` - Fan entity (power and speed)
+      - `switch.py` - Cover and direction switches
+      - `maxxfan.h`, `maxxfan.cpp` - Presses the buttons and tracks the fan's state
   - `/www/` - Web assets for Lovelace UI customization
 - `/MaxxFan-Controller-Lite/` - Contains the MaxxFan-Controller-Lite hardware files designed in Fusion 360
   - You can order the [MaxxFan only boards on PCBWay](https://www.pcbway.com/project/shareproject/W829927AS1Y4_WALTERS_schematic_v24_2025_01_10_53f183b7.html)
@@ -55,10 +55,33 @@ The schematics and PCB are a prototype!!!  Please do not try to use as-is.  Late
 ## ESPHome Compatibility Notes
 
 - ESPHome 2025.3.3 removed support for the "custom" component type
-- This repository now uses a proper external component implementation in `/homeassistant/esphome/components/maxxfan/`
+- `maxxfan-lite.yaml` uses the external component in `/homeassistant/esphome/components/maxxfan/`
+- `maxxfan.yaml` (the version with AC control) still uses the removed "custom" type and has not been converted
 - The original `custom_outputs.h` file is preserved for historical reference
-- Both the simplified MaxxFan-only configuration (`maxxfan-lite.yaml`) and the full configuration with AC control use this new external component structure
-- **Important**: You need to update the GPIO pin configurations in your YAML file to match the pins you're using on your ESP32. Look for the `globals` section with variables like `gpio_up_pin`, `gpio_down_pin`, etc. and set them to your specific pin numbers.
+
+## Wiring the MaxxFan-Controller-Lite board
+
+Set the pins under `maxxfan:` in `maxxfan-lite.yaml` to match your wiring. The sample uses these pins on an Olimex ESP32-POE-ISO:
+
+| Board header | Button | ESP32 pin |
+| --- | --- | --- |
+| 1 | Power | GPIO33 |
+| 2 | Speed + | GPIO2 |
+| 3 | Speed - | GPIO32 |
+| 4 | Direction | GPIO4 |
+| 5 | Auto | Leave unconnected |
+
+**Do not use GPIO1, GPIO3 or GPIO5.** Earlier versions of this sample did. The ESP32 pulls those pins high while it resets, and GPIO1 also sends the boot log, so a relay on them can press its button on every reboot. On GPIO1 that turns the fan on or off.
+
+## Keeping Home Assistant in step with the fan
+
+The fan cannot report its state, so the component counts the buttons it presses and saves the result to flash. Two settings under `maxxfan:` cover power loss:
+
+- `shares_power_with_fan: true` (the default) - the ESP32 and the fan always lose power together. After a power cut the fan is assumed to be off, at speed 4, set to exhaust, with the cover closed.
+- `shares_power_with_fan: false` - the ESP32 has its own supply, such as PoE. The saved state is restored after a power cut.
+- `fan_supply` - optional binary sensor that is on while the fan has power. When it turns off, the fan's state is reset and commands are ignored until power returns.
+
+Using the fan's own keypad or remote still puts Home Assistant out of step. To fix that, cut the fan's power, restore it, then press **Resync after fan power cycle** in Home Assistant.
 
 ## Notes
 

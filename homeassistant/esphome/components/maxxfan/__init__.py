@@ -1,63 +1,53 @@
-"""MaxxFan controller component for ESPHome."""
+"""MaxxFan controller component for ESPHome.
+
+Presses the MaxxFan wall-control buttons through relays and keeps track of what
+the fan should be doing, because the fan cannot report its state.
+"""
 
 import esphome.codegen as cg
+from esphome import pins
+from esphome.components import binary_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
+from esphome.helpers import fnv1a_32bit_hash
 
-# Define the component namespace
+AUTO_LOAD = ["binary_sensor", "fan", "switch"]
+MULTI_CONF = True
+
+CONF_MAXXFAN_ID = "maxxfan_id"
+CONF_POWER_PIN = "power_pin"
+CONF_UP_PIN = "up_pin"
+CONF_DOWN_PIN = "down_pin"
+CONF_DIRECTION_PIN = "direction_pin"
+CONF_SHARES_POWER_WITH_FAN = "shares_power_with_fan"
+CONF_FAN_SUPPLY = "fan_supply"
+
 maxxfan_ns = cg.esphome_ns.namespace("maxxfan")
+MaxxFan = maxxfan_ns.class_("MaxxFan", cg.Component)
 
-# Define component variables
-CONF_GPIO_UP_PIN = "gpio_up_pin"
-CONF_GPIO_DOWN_PIN = "gpio_down_pin"
-CONF_GPIO_POWER_PIN = "gpio_power_pin"
-CONF_GPIO_DIRECTION_PIN = "gpio_direction_pin"
-CONF_GPIO_AUTO_PIN = "gpio_auto_pin"
-CONF_ACTUAL_FAN_SPEED = "actual_fan_speed"
-CONF_ACTUAL_FAN_POWER = "actual_fan_power"
-CONF_ACTUAL_FAN_DIRECTION = "actual_fan_direction"
-CONF_ACTUAL_FAN_COVER = "actual_fan_cover"
-CONF_IS_BOOT_FINISHED = "is_boot_finished"
+CONFIG_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(MaxxFan),
+        cv.Required(CONF_POWER_PIN): pins.gpio_output_pin_schema,
+        cv.Required(CONF_UP_PIN): pins.gpio_output_pin_schema,
+        cv.Required(CONF_DOWN_PIN): pins.gpio_output_pin_schema,
+        cv.Required(CONF_DIRECTION_PIN): pins.gpio_output_pin_schema,
+        cv.Optional(CONF_SHARES_POWER_WITH_FAN, default=True): cv.boolean,
+        cv.Optional(CONF_FAN_SUPPLY): cv.use_id(binary_sensor.BinarySensor),
+    }
+).extend(cv.COMPONENT_SCHEMA)
 
-# Define component configuration schema
-CONFIG_SCHEMA = cv.Schema({})
 
-# Setup global variables for the component
-gpio_up_pin = maxxfan_ns.declare_variable(cg.int_, "gpio_up_pin")
-gpio_down_pin = maxxfan_ns.declare_variable(cg.int_, "gpio_down_pin")
-gpio_power_pin = maxxfan_ns.declare_variable(cg.int_, "gpio_power_pin")
-gpio_direction_pin = maxxfan_ns.declare_variable(cg.int_, "gpio_direction_pin")
-gpio_auto_pin = maxxfan_ns.declare_variable(cg.int_, "gpio_auto_pin")
-actual_fan_speed = maxxfan_ns.declare_variable(cg.int_, "actual_fan_speed")
-actual_fan_power = maxxfan_ns.declare_variable(cg.bool_, "actual_fan_power")
-actual_fan_direction = maxxfan_ns.declare_variable(cg.bool_, "actual_fan_direction")
-actual_fan_cover = maxxfan_ns.declare_variable(cg.bool_, "actual_fan_cover")
-is_boot_finished = maxxfan_ns.declare_variable(cg.bool_, "is_boot_finished")
+async def to_code(config):
+    var = cg.new_Pvariable(config[CONF_ID], fnv1a_32bit_hash(config[CONF_ID].id))
+    await cg.register_component(var, config)
 
-# Define async_setup function (will be called by ESPHome)
-async def async_setup(config):
-    # Get references to global variables from YAML
-    var1 = await cg.get_variable(cg.global_ns.namespace("gpio_up_pin"))
-    var2 = await cg.get_variable(cg.global_ns.namespace("gpio_down_pin"))
-    var3 = await cg.get_variable(cg.global_ns.namespace("gpio_power_pin"))
-    var4 = await cg.get_variable(cg.global_ns.namespace("gpio_direction_pin"))
-    var5 = await cg.get_variable(cg.global_ns.namespace("gpio_auto_pin"))
-    var6 = await cg.get_variable(cg.global_ns.namespace("actual_fan_speed"))
-    var7 = await cg.get_variable(cg.global_ns.namespace("actual_fan_power"))
-    var8 = await cg.get_variable(cg.global_ns.namespace("actual_fan_direction"))
-    var9 = await cg.get_variable(cg.global_ns.namespace("actual_fan_cover"))
-    var10 = await cg.get_variable(cg.global_ns.namespace("is_boot_finished"))
-    
-    # Link YAML globals to component globals
-    cg.add(gpio_up_pin.set(var1))
-    cg.add(gpio_down_pin.set(var2))
-    cg.add(gpio_power_pin.set(var3))
-    cg.add(gpio_direction_pin.set(var4))
-    cg.add(gpio_auto_pin.set(var5))
-    cg.add(actual_fan_speed.set(var6))
-    cg.add(actual_fan_power.set(var7))
-    cg.add(actual_fan_direction.set(var8))
-    cg.add(actual_fan_cover.set(var9))
-    cg.add(is_boot_finished.set(var10))
-    
-    return True
+    cg.add(var.set_power_pin(await cg.gpio_pin_expression(config[CONF_POWER_PIN])))
+    cg.add(var.set_up_pin(await cg.gpio_pin_expression(config[CONF_UP_PIN])))
+    cg.add(var.set_down_pin(await cg.gpio_pin_expression(config[CONF_DOWN_PIN])))
+    cg.add(
+        var.set_direction_pin(await cg.gpio_pin_expression(config[CONF_DIRECTION_PIN]))
+    )
+    cg.add(var.set_shares_power_with_fan(config[CONF_SHARES_POWER_WITH_FAN]))
+    if CONF_FAN_SUPPLY in config:
+        cg.add(var.set_fan_supply(await cg.get_variable(config[CONF_FAN_SUPPLY])))

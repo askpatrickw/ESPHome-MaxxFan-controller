@@ -1,58 +1,8 @@
 esphome:
   name: maxxfan
   friendly_name: MaxxFan
-  on_boot:
-    # Lowest priority; wait until everything else is done
-    priority: -100
-    # Need to set initial values during boot sequence
-    # Two situations:   1: ESP32 was restarted without disconnecting MaxxFan power
-    #                   2: Both ESP32 and MaxxFan were re-powered
-    # 1. For ESP32 restart, need to use restore values saved to flash by ESP32
-    # 2. For full re-power, the MaxxFan default values are:
-    #    power = off; speed = 4; direction = exhaust (reverse); cover = closed
-    then:
-      lambda: |-
-        ESP_LOGD("boot", "Executing on_boot logic");
-        if (!id(is_restart)) {
-          // Not a restart condition, therefore likely a full re-power.
-          // Apply default MaxxFan settings otherwise it will just
-          // use settings which should have been saved by ESP32.
-          ESP_LOGD("boot", "Setting globals to re-power values");
-          id(actual_fan_power) = 0;     //Off
-          id(actual_fan_speed) = 4;     //40%
-          id(actual_fan_direction) = 1; //Exhaust
-          id(actual_fan_cover) = 0;     //Closed
-        }
-        ESP_LOGD("boot", "Updating entities with values from globals");
-        // Usually you can set power and speed in same call, but when you do it
-        // sets power first, which will immediately turn on with speed of 10
-        // which is the default setting when speed is 0/unknown. So make two calls
-        // and set the speed first.
-        auto call = id(MaxxFan).make_call();
-        call.set_speed(id(actual_fan_speed));
-        call.perform();
-        call.set_state(id(actual_fan_power));
-        call.perform();
-        id(maxxfan_direction).publish_state(id(actual_fan_direction));
-        id(maxxfan_cover).publish_state(id(actual_fan_cover));
-        ESP_LOGD("boot", "Power set to: %d", id(actual_fan_power));
-        ESP_LOGD("boot", "Speed set to: %d", id(actual_fan_speed));
-        ESP_LOGD("boot", "Direction set to: %d", id(actual_fan_direction));
-        ESP_LOGD("boot", "Cover set to: %d", id(actual_fan_cover));
-        // Reset flags for next boot
-        id(is_restart) = false;
-        id(is_boot_finished) = true;
-  on_shutdown:
-    # Clicking Restart button in UI will trigger controlled shutdown/restart vs. just
-    # disconnecting power from both the fan and ESP32, which will not trigger on_shutdown.
-    priority: 600
-    # Set indicator
-    then:
-      - lambda: |-
-          id(is_restart) = true;
-          ESP_LOGD("shutdown", "Restart set to: %d", id(is_restart));
 
-# This sample config was tested with an Olimex-POE-ISO board
+# This sample config is for an Olimex ESP32-POE-ISO board
 esp32:
   board: esp32dev
   framework:
@@ -60,6 +10,7 @@ esp32:
 
 # Enable logging
 logger:
+  baud_rate: 0
 
 # Enable Home Assistant API
 api:
@@ -75,7 +26,9 @@ ethernet:
   type: LAN8720
   mdc_pin: GPIO23
   mdio_pin: GPIO18
-  clk_mode: GPIO17_OUT
+  clk:
+    mode: CLK_OUT
+    pin: GPIO17
   phy_addr: 0
   power_pin: GPIO12
   # manual_ip:
@@ -94,67 +47,6 @@ ethernet:
 #         password: "YOUR_AP_PASSWORD_HERE"
 # captive_portal:
 
-i2c:
-  # Standard i2c pins for ESP32
-  sda: 21
-  scl: 22
-  scan: true
-  id: bus_a
-
-globals:
-  # Need this to know if on_boot is a restart or re-power
-  - id: is_restart
-    type: bool
-    initial_value: "0"
-    restore_value: true
-  # Need this to know if boot finished; don't execute output actions
-  # unless boot has finished to prevent UI overriding actual values
-  - id: is_boot_finished
-    type: bool
-    initial_value: "0"
-    restore_value: false
-  # Used to keep track of actual settings in fan itself.  UI controls
-  # need to be synchronized to match these actual settings. Required
-  # because speed adjustment requires incremental button presses, and
-  # MaxxFan automatically lowers the fan cover whenever power is turned on.
-  - id: actual_fan_speed
-    type: int
-    initial_value: "4"
-    restore_value: true
-  - id: actual_fan_power
-    type: bool
-    initial_value: "0"
-    restore_value: true
-  - id: actual_fan_direction
-    type: bool
-    initial_value: "1"
-    restore_value: true
-  - id: actual_fan_cover
-    type: bool
-    initial_value: "0"
-    restore_value: true
-  # GPIO pin configurations
-  - id: gpio_down_pin
-    type: int
-    initial_value: "3"
-    restore_value: no
-  - id: gpio_up_pin
-    type: int
-    initial_value: "2"
-    restore_value: no
-  - id: gpio_power_pin
-    type: int
-    initial_value: "1"
-    restore_value: no
-  - id: gpio_direction_pin
-    type: int
-    initial_value: "4"
-    restore_value: no
-  - id: gpio_auto_pin
-    type: int
-    initial_value: "5"
-    restore_value: no
-
 # Register the external component
 external_components:
   - source:
@@ -162,52 +54,52 @@ external_components:
       path: components
     components: [maxxfan]
 
-fan:
-  # Main fan entity for power and speed
-  - platform: speed
-    name: Fan
-    id: MaxxFan
-    output: output_speed
-    # Restore settings handled by on_boot
-    restore_mode: NO_RESTORE
-    # 0 is not real MaxxFan speed, but HA uses it
-    # to reflect off status; can't avoid unless we refactor
-    # and use numeric input/slider control to keep track
-    # of speed.
-    speed_count: 10
-    on_turn_on:
-      output.turn_on: output_power
-    on_turn_off:
-      output.turn_off: output_power
+# The component presses the fan's wall-control buttons and remembers the fan's state,
+# because the fan cannot report it.
+maxxfan:
+  id: maxxfan_hub
+  # Wiring from the MaxxFan-Controller-Lite header:
+  #   header 1 (Power) -> GPIO33    header 3 (Spd -) -> GPIO32
+  #   header 2 (Spd +) -> GPIO2     header 4 (Dir)   -> GPIO4
+  #   header 5 (Auto)  -> leave unconnected
+  # Do not use GPIO1, GPIO3 or GPIO5. The ESP32 pulls them high while it resets, which
+  # presses a button on every reboot. On GPIO1 that is the fan's Power button.
+  power_pin: GPIO33
+  up_pin: GPIO2
+  down_pin: GPIO32
+  direction_pin: GPIO4
+  # true:  the ESP32 and the fan always lose power together, so after a power cut the fan
+  #        is assumed to be in its power-on state (off, speed 4, exhaust, cover closed).
+  # false: the ESP32 has its own supply, such as PoE, so the saved state is restored.
+  shares_power_with_fan: false
+  # Optional: a binary sensor that is on while the fan has power. When it turns off, the
+  # fan's state is reset and commands are ignored until power returns. See the Home
+  # Assistant example under binary_sensor.
+  # fan_supply: fan_supply
 
-output:
-  # Use our external component for outputs
+fan:
+  # Power and speed (1-10)
   - platform: maxxfan
-    power:
-      id: output_power
-    speed:
-      id: output_speed
-    direction:
-      id: output_direction
-    cover:
-      id: output_cover
+    name: Fan
 
 switch:
-  # Switch for controlling cover open/close.
-  - platform: output
-    name: Cover
-    output: output_cover
-    id: maxxfan_cover
-  # Switch for controlling fan direction.
-  - platform: output
-    name: Direction
-    output: output_direction
-    id: maxxfan_direction
+  - platform: maxxfan
+    # On is open
+    cover:
+      name: Cover
+    # On is exhaust, off is intake
+    direction:
+      name: Direction
 
 binary_sensor:
   # Reports if ESP32 is connected to HA via WiFi or not
   - platform: status
     name: Status
+  # If Home Assistant switches the fan's 12V supply, import that switch and uncomment
+  # fan_supply above.
+  # - platform: homeassistant
+  #   id: fan_supply
+  #   entity_id: switch.maxxfan_power
 
 time:
   # Get time from HA and update timestamp after time sync
@@ -241,7 +133,7 @@ sensor:
     pin: 36
     name: "Board voltage"
     device_class: voltage
-    update_interval: 1s
+    update_interval: 30s
     attenuation: auto
     accuracy_decimals: 1
     filters:
@@ -256,3 +148,10 @@ button:
   # Restart the ESP32 module
   - platform: restart
     name: Restart
+  # Use this when Home Assistant and the fan disagree: cut the fan's power, restore it,
+  # then press this button. It presses nothing on the fan.
+  - platform: template
+    name: Resync after fan power cycle
+    entity_category: config
+    on_press:
+      - lambda: id(maxxfan_hub).assume_power_on_state();
